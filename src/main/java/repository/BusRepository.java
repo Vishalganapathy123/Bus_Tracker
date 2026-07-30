@@ -125,4 +125,18 @@ public class BusRepository {
             );
         }
     }
+    public List<LiveData> getAllLiveData() {
+        return getLiveDataCollection().find().into(new ArrayList<>());
+    }
+
+    public LiveData getLiveDataByBusId(String busId) {
+        return getLiveDataCollection()
+                .find(Filters.eq("busId", busId))
+                .first();
+    }
+    public Schedule getScheduleByBusId(String busId) {
+        return getScheduleCollection()
+                .find(Filters.eq("busId", busId))
+                .first();
+    }
 }

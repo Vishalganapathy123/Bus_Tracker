@@ -1,92 +1,93 @@
 package simulator;
 
-import org.bson.Document;
+import model.LiveData;
+import model.RouteStop;
+import model.Schedule;
+import repository.BusRepository;
+
 import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import repository.BusRepository;
 
 public class BusSimulator implements Runnable {
-    private final Document schedule;
     private final BusRepository repository;
+    private final Schedule schedule;
 
-    public BusSimulator(Document schedule, BusRepository repository) {
-        this.schedule = schedule;
+    public BusSimulator(BusRepository repository, Schedule schedule) {
         this.repository = repository;
+        this.schedule = schedule;
     }
 
     @Override
     public void run() {
-        String scheduleId = schedule.getString("scheduleId");
-        String busId = schedule.getString("busId");
-        String departureStr = schedule.getString("departureTime");
-        String arrivalStr = schedule.getString("arrivalTime");
+        String scheduleId = schedule.getScheduleId();
+        String busId = schedule.getBusId();
 
-        // Safe conversion for total distance
-        Object distObj = schedule.get("totalDistance");
-        double totalDistance = (distObj instanceof Number) ? ((Number) distObj).doubleValue() : 0.0;
-
-        List<Document> routeStops = schedule.getList("routeStops", Document.class);
+        LocalTime depTime = schedule.getDepartureTimeAsLocalTime();
+        LocalTime arrTime = schedule.getArrivalTimeAsLocalTime();
+        double totalDistance = schedule.getTotalDistance();
+        List<RouteStop> routeStops = schedule.getRouteStops();
 
         if (routeStops == null || routeStops.isEmpty()) {
             System.err.println("[SIMULATOR ERROR] No route stops configured for schedule: " + scheduleId);
             return;
         }
 
-        LocalTime depTime = LocalTime.parse(departureStr);
-        LocalTime arrTime = LocalTime.parse(arrivalStr);
+        if (depTime == null || arrTime == null) {
+            System.err.println("[SIMULATOR ERROR] Invalid departure or arrival time for schedule: " + scheduleId);
+            return;
+        }
 
         long totalJourneyTime = (arrTime.toSecondOfDay() - depTime.toSecondOfDay()) / 60;
-        if (totalJourneyTime <= 0) totalJourneyTime = 1; // Prevent division by zero
+        if (totalJourneyTime <= 0) totalJourneyTime = 1;
 
-        double speed = (totalDistance / totalJourneyTime) * 60; // km/h
+        double speed = (totalDistance / totalJourneyTime) * 60;
 
         System.out.println("[SIMULATOR] Started thread for Schedule: " + scheduleId + " (Bus: " + busId + ")");
 
         Set<String> visitedStops = new HashSet<>();
         boolean isRunning = true;
+        long totalWaitTimeMillis = 0;
 
-        while (isRunning && !Thread.currentThread().isInterrupted()) {
+        while (isRunning) {
             LocalTime now = LocalTime.now();
-            long elapsedTime = (now.toSecondOfDay() - depTime.toSecondOfDay()) / 60;
+            long elapsedTimeMillis = (now.toSecondOfDay() - depTime.toSecondOfDay()) * 1000L;
+            if (elapsedTimeMillis < 0) elapsedTimeMillis = 0;
 
-            if (elapsedTime < 0) elapsedTime = 0;
+            long actualDrivingMillis = elapsedTimeMillis - totalWaitTimeMillis;
+            if (actualDrivingMillis < 0) actualDrivingMillis = 0;
 
-            double currentDistance = ((double) elapsedTime / totalJourneyTime) * totalDistance;
+            double actualDrivingMinutes = actualDrivingMillis / (60.0 * 1000.0);
+
+            double currentDistance = (actualDrivingMinutes / totalJourneyTime) * totalDistance;
             if (currentDistance > totalDistance) currentDistance = totalDistance;
 
             double journeyProgress = (totalDistance > 0) ? (currentDistance / totalDistance) * 100.0 : 0.0;
             double remainingDistance = totalDistance - currentDistance;
-            long remainingTime = totalJourneyTime - elapsedTime;
-            if (remainingTime < 0) remainingTime = 0;
+            
+            long remainingDrivingMinutes = (long) Math.ceil((remainingDistance / totalDistance) * totalJourneyTime);
+            if (remainingDrivingMinutes < 0) remainingDrivingMinutes = 0;
 
             String busStatus = (journeyProgress >= 100.0) ? "COMPLETED" : "RUNNING";
 
-            String currentStop = routeStops.get(0).getString("stopName");
+            String currentStop = routeStops.get(0).getStopName();
             String nextStop = "Destination Reached";
             double distanceToNextStop = 0.0;
             boolean arrivedAtIntermediateStop = false;
 
-            // Determine current position relative to route stops
             for (int i = 0; i < routeStops.size(); i++) {
-                Document stop = routeStops.get(i);
-                Object stopDistObj = stop.get("distanceFromSource");
-                double distFromSource = (stopDistObj instanceof Number) ? ((Number) stopDistObj).doubleValue() : 0.0;
+                RouteStop stop = routeStops.get(i);
+                double distFromSource = stop.getDistanceFromSource();
 
                 if (distFromSource <= currentDistance) {
-                    currentStop = stop.getString("stopName");
+                    currentStop = stop.getStopName();
                     
                     if (i + 1 < routeStops.size()) {
-                        Document nextStopDoc = routeStops.get(i + 1);
-                        nextStop = nextStopDoc.getString("stopName");
-                        Object nextDistObj = nextStopDoc.get("distanceFromSource");
-                        double nextStopDistFromSource = (nextDistObj instanceof Number) ? ((Number) nextDistObj).doubleValue() : 0.0;
-                        
-                        distanceToNextStop = nextStopDistFromSource - currentDistance;
+                        RouteStop nextStopObj = routeStops.get(i + 1);
+                        nextStop = nextStopObj.getStopName();
+                        distanceToNextStop = nextStopObj.getDistanceFromSource() - currentDistance;
 
-                        // Check if bus just hit a new intermediate stop (excluding source stop 0)
                         if (i > 0 && !visitedStops.contains(currentStop)) {
                             visitedStops.add(currentStop);
                             arrivedAtIntermediateStop = true;
@@ -98,66 +99,70 @@ public class BusSimulator implements Runnable {
                 }
             }
 
-            // 🛑 HANDLE 3-MINUTE STOP PAUSE
+            // 🛑 HANDLE STOP PAUSE
             if (arrivedAtIntermediateStop && !"COMPLETED".equals(busStatus)) {
                 busStatus = "WAITING AT STOP (" + currentStop + ")";
+
+                LiveData waitData = new LiveData();
+                waitData.setScheduleId(scheduleId);
+                waitData.setBusId(busId);
+                waitData.setBusStatus(busStatus);
+                waitData.setSpeed(0);
+                waitData.setJourneyProgress(journeyProgress);
+                waitData.setCurrentStop(currentStop);
+                waitData.setNextStop(nextStop);
+                waitData.setDistanceToNextStop(distanceToNextStop);
+                waitData.setRemainingDistance(remainingDistance);
+                waitData.setRemainingTime(remainingDrivingMinutes);
                 
-                // Update live status in DB to show bus is currently halted at the stop
-                Document waitData = new Document("scheduleId", scheduleId)
-                        .append("busId", busId)
-                        .append("busStatus", busStatus)
-                        .append("speed", 0) // Speed becomes 0 while waiting
-                        .append("journeyProgress", Math.round(journeyProgress * 10.0) / 10.0)
-                        .append("currentStop", currentStop)
-                        .append("nextStop", nextStop)
-                        .append("distanceToNextStop", Math.round(distanceToNextStop * 10.0) / 10.0)
-                        .append("remainingDistance", Math.round(remainingDistance * 10.0) / 10.0)
-                        .append("remainingTime", remainingTime)
-                        .append("timestamp", LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")));
+                
+                waitData.assignTimestampFromLocalTime(LocalTime.now());
 
                 repository.updateLiveData(waitData);
 
                 System.out.printf("[BUS %s] 🛑 Arrived at %s. Waiting for 3 minutes...%n", busId, currentStop);
 
+                long waitStartTime = System.currentTimeMillis();
                 try {
-                    // Pause the simulator thread for 3 minutes (180,000 milliseconds)
                     Thread.sleep(3 * 60 * 1000);
                 } catch (InterruptedException e) {
                     System.out.println("[SIMULATOR] Thread stopped for Schedule during stop wait: " + scheduleId);
                     Thread.currentThread().interrupt();
                     isRunning = false;
                     continue;
+                } finally {
+                    totalWaitTimeMillis += (System.currentTimeMillis() - waitStartTime);
                 }
                 
-                // Reset status back to RUNNING after wait completed
                 busStatus = "RUNNING";
             }
 
-            // Update MongoDB Live Tracking collection
-            Document liveData = new Document("scheduleId", scheduleId)
-                    .append("busId", busId)
-                    .append("busStatus", busStatus)
-                    .append("speed", Math.round(speed))
-                    .append("journeyProgress", Math.round(journeyProgress * 10.0) / 10.0)
-                    .append("currentStop", currentStop)
-                    .append("nextStop", nextStop)
-                    .append("distanceToNextStop", Math.round(distanceToNextStop * 10.0) / 10.0)
-                    .append("remainingDistance", Math.round(remainingDistance * 10.0) / 10.0)
-                    .append("remainingTime", remainingTime)
-                    .append("timestamp", LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")));
+            LiveData liveData = new LiveData();
+            liveData.setScheduleId(scheduleId);
+            liveData.setBusId(busId);
+            liveData.setBusStatus(busStatus);
+            liveData.setSpeed("COMPLETED".equals(busStatus) ? 0 : speed);
+            liveData.setJourneyProgress(journeyProgress);
+            liveData.setCurrentStop(currentStop);
+            liveData.setNextStop(nextStop);
+            liveData.setDistanceToNextStop(distanceToNextStop);
+            liveData.setRemainingDistance(remainingDistance);
+            liveData.setRemainingTime(remainingDrivingMinutes);
+            
+            // Updated helper method call (safe for MongoDB POJO Codec)
+            liveData.assignTimestampFromLocalTime(LocalTime.now());
 
             repository.updateLiveData(liveData);
 
             System.out.printf("[BUS %s] Current: %s | Next: %s (%.1f km) | Progress: %.1f%% | Status: %s%n",
                     busId, currentStop, nextStop, distanceToNextStop, journeyProgress, busStatus);
 
-            // Handle completion or sleep interval
             if ("COMPLETED".equals(busStatus)) {
                 isRunning = false;
                 System.out.println("[SIMULATOR] Journey COMPLETED for Schedule: " + scheduleId);
+                ScheduleManager.removeFromActiveSchedules(schedule.getScheduleId());
             } else {
                 try {
-                    // Standard update cycle interval (5 seconds)
                     Thread.sleep(5000); 
                 } catch (InterruptedException e) {
                     System.out.println("[SIMULATOR] Thread stopped for Schedule: " + scheduleId);

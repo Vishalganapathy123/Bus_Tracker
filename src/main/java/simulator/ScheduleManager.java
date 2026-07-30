@@ -1,85 +1,65 @@
 package simulator;
 
-import org.bson.Document;
+import model.Schedule;
+import repository.BusRepository;
+
 import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import repository.BusRepository;
 
 public class ScheduleManager implements Runnable {
     private final BusRepository repository;
-    private final Set<String> activeSchedules = new HashSet<>();
+    
+    private static final Set<String> activeSchedules = Collections.synchronizedSet(new HashSet<>());
 
     public ScheduleManager(BusRepository repository) {
         this.repository = repository;
     }
 
-    private void initializeAllLiveData(List<Document> schedules) {
-        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("HH:mm:ss");
-        String nowStr = LocalTime.now().format(formatter);
-
-        for (Document schedule : schedules) {
-            String scheduleId = schedule.getString("scheduleId");
-            String busId = schedule.getString("busId");
-            double totalDistance = schedule.getInteger("totalDistance").doubleValue();
-            List<Document> routeStops = schedule.getList("routeStops", Document.class);
-
-            String startStop = routeStops.get(0).getString("stopName");
-            String nextStop = (routeStops.size() > 1) ? routeStops.get(1).getString("stopName") : "Destination";
-            
-            double distanceToNextStop = (routeStops.size() > 1) 
-                    ? routeStops.get(1).getInteger("distanceFromSource").doubleValue() 
-                    : 0.0;
-
-            Document initialLiveData = new Document("scheduleId", scheduleId)
-                    .append("busId", busId)
-                    .append("busStatus", "SCHEDULED")
-                    .append("speed", 0)
-                    .append("journeyProgress", 0.0)
-                    .append("currentStop", startStop)
-                    .append("nextStop", nextStop)
-                    .append("distanceToNextStop", distanceToNextStop)
-                    .append("remainingDistance", totalDistance)
-                    .append("remainingTime", 0)
-                    .append("timestamp", nowStr);
-
-            repository.updateLiveData(initialLiveData);
-        }
-        System.out.println("[MANAGER] Initial Live Data generated for all schedules!");
+    
+    public static void removeFromActiveSchedules(String scheduleId) {
+        activeSchedules.remove(scheduleId);
+        System.out.println("[MANAGER] Removed " + scheduleId + " from active schedules. Ready for next run!");
     }
 
     @Override
     public void run() {
         System.out.println("[MANAGER] Schedule Manager running. Monitoring schedules...");
-        DateTimeFormatter timeFormatter = DateTimeFormatter.ofPattern("HH:mm");
 
-        List<Document> schedules = repository.getAllSchedules();
-        
-       
-        initializeAllLiveData(schedules);
-
-        while (true) {
-            String currentTimeStr = LocalTime.now().format(timeFormatter);
-
-            for (Document schedule : schedules) {
-                String scheduleId = schedule.getString("scheduleId");
-                String departureTime = schedule.getString("departureTime");
-
-                if (currentTimeStr.equals(departureTime) && !activeSchedules.contains(scheduleId)) {
-                    activeSchedules.add(scheduleId);
-
-                    BusSimulator simulator = new BusSimulator(schedule, repository);
-                    new Thread(simulator, "BusThread-" + scheduleId).start();
-                }
-            }
-
+        while (!Thread.currentThread().isInterrupted()) {
             try {
-                Thread.sleep(1000);
+                List<Schedule> schedules = repository.getAllSchedules();
+                LocalTime now = LocalTime.now().truncatedTo(ChronoUnit.MINUTES);
+
+                for (Schedule schedule : schedules) {
+                    String scheduleId = schedule.getScheduleId();
+
+                    LocalTime departureTime = schedule.getDepartureTimeAsLocalTime();
+                    if (departureTime == null) continue;
+
+                    departureTime = departureTime.truncatedTo(ChronoUnit.MINUTES);
+
+                    boolean isDepartureWindow = !now.isBefore(departureTime) 
+                                             && now.isBefore(departureTime.plusMinutes(5));
+
+                    if (isDepartureWindow && !activeSchedules.contains(scheduleId)) {
+                        activeSchedules.add(scheduleId);
+                        System.out.println("[MANAGER] Starting simulation for Schedule: " + scheduleId);
+
+                        BusSimulator simulator = new BusSimulator(repository, schedule);
+                        new Thread(simulator, "BusSimulator-" + scheduleId).start();
+                    }
+                }
+
+                Thread.sleep(2000);
             } catch (InterruptedException e) {
                 System.out.println("[MANAGER] Stopped schedule monitoring.");
                 break;
+            } catch (Exception e) {
+                System.err.println("[MANAGER ERROR] " + e.getMessage());
             }
         }
     }

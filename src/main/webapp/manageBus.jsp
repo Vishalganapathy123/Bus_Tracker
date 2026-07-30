@@ -1,16 +1,16 @@
 <%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
-<%@ page import="repository.BusRepository, org.bson.Document, java.util.List" %>
+<%@ page import="repository.BusRepository, model.Bus, model.Schedule, model.RouteStop, java.util.List" %>
 <%
     BusRepository repository = new BusRepository();
-    List<Document> buses = repository.getAllBuses();
-    List<Document> schedules = repository.getAllSchedules();
+    List<Bus> buses = repository.getAllBuses();
+    List<Schedule> schedules = repository.getAllSchedules();
     
     String activeTab = request.getParameter("tab");
     if(activeTab == null) activeTab = "buses"; // Default Tab
 
     // For Schedule Editing
     String editScheduleId = request.getParameter("editScheduleId");
-    Document editSchedDoc = null;
+    Schedule editSchedDoc = null;
     String editStopsFormatted = "";
     String selectedBusId = "";
     
@@ -18,13 +18,13 @@
         activeTab = "schedules";
         editSchedDoc = repository.getScheduleById(editScheduleId);
         if (editSchedDoc != null) {
-            selectedBusId = editSchedDoc.getString("busId");
-            List<Document> stops = editSchedDoc.getList("routeStops", Document.class);
+            selectedBusId = editSchedDoc.getBusId();
+            List<RouteStop> stops = editSchedDoc.getRouteStops();
             if (stops != null && !stops.isEmpty()) {
                 StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < stops.size(); i++) {
-                    Document stop = stops.get(i);
-                    sb.append(stop.getString("stopName")).append(":").append(stop.get("distanceFromSource"));
+                    RouteStop stop = stops.get(i);
+                    sb.append(stop.getStopName()).append(":").append(stop.getDistanceFromSource());
                     if (i < stops.size() - 1) sb.append(", ");
                 }
                 editStopsFormatted = sb.toString();
@@ -123,15 +123,15 @@
             </thead>
             <tbody>
                 <% if (buses != null && !buses.isEmpty()) {
-                    for (Document bus : buses) { %>
+                    for (Bus bus : buses) { %>
                 <tr>
-                    <td><b><%= bus.getString("busId") %></b></td>
-                    <td><%= bus.getString("busNumber") %></td>
-                    <td><%= bus.getString("busType") %></td>
+                    <td><b><%= bus.getBusId() %></b></td>
+                    <td><%= bus.getBusNumber() %></td>
+                    <td><%= bus.getBusType() %></td>
                     <td>
                         <form action="BusServlet" method="POST" style="display:inline;">
                             <input type="hidden" name="action" value="deleteBus"/>
-                            <input type="hidden" name="busId" value="<%= bus.getString("busId") %>"/>
+                            <input type="hidden" name="busId" value="<%= bus.getBusId() %>"/>
                             <button type="submit" class="delete-btn" onclick="return confirm('Are you sure you want to delete this bus?')">Delete</button>
                         </form>
                     </td>
@@ -156,42 +156,42 @@
             <div class="grid">
                 <div class="form-group">
                     <label>Schedule ID:</label>
-                    <input type="text" name="scheduleId" placeholder="e.g. SCH101" value="<%= (editSchedDoc != null) ? editSchedDoc.getString("scheduleId") : "" %>" <%= (editSchedDoc != null) ? "readonly style='background:#e9ecef;'" : "required" %>/>
+                    <input type="text" name="scheduleId" placeholder="e.g. SCH101" value="<%= (editSchedDoc != null) ? editSchedDoc.getScheduleId() : "" %>" <%= (editSchedDoc != null) ? "readonly style='background:#e9ecef;'" : "required" %>/>
                 </div>
                 <div class="form-group">
                     <label>Select Bus (From `buses` Collection):</label>
                     <select name="busId" required>
                         <option value="">-- Select Bus --</option>
-                        <% for (Document bus : buses) { 
-                            String bId = bus.getString("busId");
-                            String bNum = bus.getString("busNumber");
+                        <% for (Bus bus : buses) { 
+                            String bId = bus.getBusId();
+                            String bNum = bus.getBusNumber();
                             boolean selected = bId.equals(selectedBusId);
                         %>
                             <option value="<%= bId %>" <%= selected ? "selected" : "" %>>
-                                <%= bId %> - <%= bNum %> (<%= bus.getString("busType") %>)
+                                <%= bId %> - <%= bNum %> (<%= bus.getBusType() %>)
                             </option>
                         <% } %>
                     </select>
                 </div>
                 <div class="form-group">
                     <label>Start Location:</label>
-                    <input type="text" name="startLocation" value="<%= (editSchedDoc != null) ? editSchedDoc.getString("startLocation") : "" %>" required/>
+                    <input type="text" name="startLocation" value="<%= (editSchedDoc != null) ? editSchedDoc.getStartLocation() : "" %>" required/>
                 </div>
                 <div class="form-group">
                     <label>End Location:</label>
-                    <input type="text" name="endLocation" value="<%= (editSchedDoc != null) ? editSchedDoc.getString("endLocation") : "" %>" required/>
+                    <input type="text" name="endLocation" value="<%= (editSchedDoc != null) ? editSchedDoc.getEndLocation() : "" %>" required/>
                 </div>
                 <div class="form-group">
                     <label>Departure Time (HH:mm):</label>
-                    <input type="text" name="departureTime" value="<%= (editSchedDoc != null) ? editSchedDoc.getString("departureTime") : "" %>" required/>
+                    <input type="text" name="departureTime" value="<%= (editSchedDoc != null && editSchedDoc.getDepartureTime() != null) ? editSchedDoc.getDepartureTime().toString() : "" %>" required/>
                 </div>
                 <div class="form-group">
                     <label>Arrival Time (HH:mm):</label>
-                    <input type="text" name="arrivalTime" value="<%= (editSchedDoc != null) ? editSchedDoc.getString("arrivalTime") : "" %>" required/>
+                    <input type="text" name="arrivalTime" value="<%= (editSchedDoc != null && editSchedDoc.getArrivalTime() != null) ? editSchedDoc.getArrivalTime().toString() : "" %>" required/>
                 </div>
                 <div class="form-group">
                     <label>Total Distance (km):</label>
-                    <input type="number" step="0.1" name="totalDistance" value="<%= (editSchedDoc != null && editSchedDoc.get("totalDistance") != null) ? editSchedDoc.get("totalDistance") : "" %>" required/>
+                    <input type="number" step="0.1" name="totalDistance" value="<%= (editSchedDoc != null) ? editSchedDoc.getTotalDistance() : "" %>" required/>
                 </div>
                 <div class="form-group">
                     <label>Route Stops (Format: Stop:Distance, Stop:Distance):</label>
@@ -221,20 +221,20 @@
             </thead>
             <tbody>
                 <% if (schedules != null && !schedules.isEmpty()) {
-                    for (Document sched : schedules) { %>
+                    for (Schedule sched : schedules) { %>
                 <tr>
-                    <td><b><%= sched.getString("scheduleId") %></b></td>
-                    <td><%= sched.getString("busId") %></td>
-                    <td><%= sched.getString("startLocation") %> ➔ <%= sched.getString("endLocation") %></td>
-                    <td><%= sched.getString("departureTime") %> - <%= sched.getString("arrivalTime") %></td>
-                    <td><%= sched.get("totalDistance") %> km</td>
+                    <td><b><%= sched.getScheduleId() %></b></td>
+                    <td><%= sched.getBusId() %></td>
+                    <td><%= sched.getStartLocation() %> ➔ <%= sched.getEndLocation() %></td>
+                    <td><%= sched.getDepartureTime() %> - <%= sched.getArrivalTime() %></td>
+                    <td><%= sched.getTotalDistance() %> km</td>
                     <td>
-                        <a href="manageBus.jsp?editScheduleId=<%= sched.getString("scheduleId") %>">
+                        <a href="manageBus.jsp?editScheduleId=<%= sched.getScheduleId() %>">
                             <button type="button" class="edit-btn">Edit</button>
                         </a>
                         <form action="BusServlet" method="POST" style="display:inline;">
                             <input type="hidden" name="action" value="deleteSchedule"/>
-                            <input type="hidden" name="scheduleId" value="<%= sched.getString("scheduleId") %>"/>
+                            <input type="hidden" name="scheduleId" value="<%= sched.getScheduleId() %>"/>
                             <button type="submit" class="delete-btn" onclick="return confirm('Delete this schedule?')">Delete</button>
                         </form>
                     </td>

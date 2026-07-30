@@ -1,7 +1,9 @@
 package servlet;
 
+import model.Bus;
+import model.RouteStop;
+import model.Schedule;
 import repository.BusRepository;
-import org.bson.Document;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
@@ -14,6 +16,36 @@ import java.util.List;
 
 @WebServlet("/BusServlet")
 public class BusServlet extends HttpServlet {
+
+    // --- Action Constants ---
+    private static final String ACTION_SAVE_BUS = "saveBus";
+    private static final String ACTION_DELETE_BUS = "deleteBus";
+    private static final String ACTION_SAVE_SCHEDULE = "saveSchedule";
+    private static final String ACTION_DELETE_SCHEDULE = "deleteSchedule";
+
+    // --- Request Parameter Names ---
+    private static final String PARAM_ACTION = "action";
+    private static final String PARAM_BUS_ID = "busId";
+    private static final String PARAM_BUS_NUMBER = "busNumber";
+    private static final String PARAM_BUS_TYPE = "busType";
+    private static final String PARAM_SCHEDULE_ID = "scheduleId";
+    private static final String PARAM_START_LOCATION = "startLocation";
+    private static final String PARAM_END_LOCATION = "endLocation";
+    private static final String PARAM_DEPARTURE_TIME = "departureTime";
+    private static final String PARAM_ARRIVAL_TIME = "arrivalTime";
+    private static final String PARAM_TOTAL_DISTANCE = "totalDistance";
+    private static final String PARAM_ROUTE_STOPS = "routeStops";
+
+    // --- Redirect Paths ---
+    private static final String REDIRECT_MANAGE_BUSES = "manageBus.jsp?tab=buses";
+    private static final String REDIRECT_MANAGE_SCHEDULES = "manageBus.jsp?tab=schedules";
+    private static final String REDIRECT_MANAGE_DEFAULT = "manageBus.jsp";
+
+    // --- Default Values & Delimiters ---
+    private static final String DEFAULT_TIME = "00:00";
+    private static final String STOP_DELIMITER = ",";
+    private static final String STOP_PARTS_DELIMITER = ":";
+
     private BusRepository repository;
 
     @Override
@@ -23,80 +55,105 @@ public class BusServlet extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-        String action = request.getParameter("action");
+        String action = request.getParameter(PARAM_ACTION);
 
-        if ("saveBus".equals(action)) {
-            // 1. Add or Update Master Bus (`buses` Collection)
-            String busId = request.getParameter("busId");
-            String busNumber = request.getParameter("busNumber");
-            String busType = request.getParameter("busType");
+        if (ACTION_SAVE_BUS.equals(action)) {
+            handleSaveBus(request, response);
+        } else if (ACTION_DELETE_BUS.equals(action)) {
+            handleDeleteBus(request, response);
+        } else if (ACTION_SAVE_SCHEDULE.equals(action)) {
+            handleSaveSchedule(request, response);
+        } else if (ACTION_DELETE_SCHEDULE.equals(action)) {
+            handleDeleteSchedule(request, response);
+        } else {
+            response.sendRedirect(REDIRECT_MANAGE_DEFAULT);
+        }
+    }
 
-            Document busDoc = new Document("busId", busId)
-                    .append("busNumber", busNumber)
-                    .append("busType", busType);
+    // --- Private Helper Handlers ---
 
-            repository.saveBus(busDoc); // Calling saveBus from Repository
-            response.sendRedirect("manageBus.jsp?tab=buses");
+    private void handleSaveBus(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        String busId = request.getParameter(PARAM_BUS_ID);
+        String busNumber = request.getParameter(PARAM_BUS_NUMBER);
+        String busType = request.getParameter(PARAM_BUS_TYPE);
 
-        } else if ("deleteBus".equals(action)) {
-            // 2. Delete Bus from `buses` Collection
-            String busId = request.getParameter("busId");
-            repository.deleteBus(busId);
-            response.sendRedirect("manageBus.jsp?tab=buses");
+        Bus bus = new Bus(busId, busNumber, busType);
+        repository.saveBus(bus);
+        response.sendRedirect(REDIRECT_MANAGE_BUSES);
+    }
 
-        } else if ("saveSchedule".equals(action)) {
-            // 3. Save or Update Schedule (`bus_schedule` Collection)
-            String scheduleId = request.getParameter("scheduleId");
-            String busId = request.getParameter("busId");
-            String startLocation = request.getParameter("startLocation");
-            String endLocation = request.getParameter("endLocation");
-            String departureTime = request.getParameter("departureTime");
-            String arrivalTime = request.getParameter("arrivalTime");
-            
-            double totalDistance = 0.0;
-            try {
-                totalDistance = Double.parseDouble(request.getParameter("totalDistance"));
-            } catch (Exception e) {
-                totalDistance = 0.0;
-            }
+    private void handleDeleteBus(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        String busId = request.getParameter(PARAM_BUS_ID);
+        repository.deleteBus(busId);
+        response.sendRedirect(REDIRECT_MANAGE_BUSES);
+    }
 
-            // Route Stops Parsing
-            String routeStopsStr = request.getParameter("routeStops");
-            List<Document> stopsList = new ArrayList<>();
-            if (routeStopsStr != null && !routeStopsStr.trim().isEmpty()) {
-                String[] stopsArr = routeStopsStr.split(",");
-                for (String stop : stopsArr) {
-                    String[] parts = stop.trim().split(":");
-                    if (parts.length == 2) {
-                        try {
-                            stopsList.add(new Document("stopName", parts[0].trim())
-                                    .append("distanceFromSource", Double.parseDouble(parts[1].trim())));
-                        } catch (NumberFormatException e) {
-                            // Ignore invalid distance entries
-                        }
+    private void handleSaveSchedule(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        String scheduleId = request.getParameter(PARAM_SCHEDULE_ID);
+        String busId = request.getParameter(PARAM_BUS_ID);
+        String startLocation = request.getParameter(PARAM_START_LOCATION);
+        String endLocation = request.getParameter(PARAM_END_LOCATION);
+        
+        String departureTimeStr = getSafeString(request.getParameter(PARAM_DEPARTURE_TIME), DEFAULT_TIME);
+        String arrivalTimeStr = getSafeString(request.getParameter(PARAM_ARRIVAL_TIME), DEFAULT_TIME);
+
+        double totalDistance = parseDoubleOrDefault(request.getParameter(PARAM_TOTAL_DISTANCE), 0.0);
+        List<RouteStop> stopsList = parseRouteStops(request.getParameter(PARAM_ROUTE_STOPS));
+
+        Schedule schedule = new Schedule();
+        schedule.setScheduleId(scheduleId);
+        schedule.setBusId(busId);
+        schedule.setStartLocation(startLocation);
+        schedule.setEndLocation(endLocation);
+        schedule.setDepartureTime(departureTimeStr);
+        schedule.setArrivalTime(arrivalTimeStr);
+        schedule.setTotalDistance(totalDistance);
+        schedule.setRouteStops(stopsList);
+
+        repository.saveOrUpdateSchedule(schedule);
+        response.sendRedirect(REDIRECT_MANAGE_SCHEDULES);
+    }
+
+    private void handleDeleteSchedule(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        String scheduleId = request.getParameter(PARAM_SCHEDULE_ID);
+        repository.deleteSchedule(scheduleId);
+        response.sendRedirect(REDIRECT_MANAGE_SCHEDULES);
+    }
+
+    // --- Utility Methods ---
+
+    private double parseDoubleOrDefault(String value, double defaultValue) {
+        if (value == null || value.trim().isEmpty()) {
+            return defaultValue;
+        }
+        try {
+            return Double.parseDouble(value.trim());
+        } catch (NumberFormatException e) {
+            return defaultValue;
+        }
+    }
+
+    private String getSafeString(String input, String defaultValue) {
+        return (input != null && !input.trim().isEmpty()) ? input.trim() : defaultValue;
+    }
+
+    private List<RouteStop> parseRouteStops(String routeStopsStr) {
+        List<RouteStop> stopsList = new ArrayList<>();
+        if (routeStopsStr != null && !routeStopsStr.trim().isEmpty()) {
+            String[] stopsArr = routeStopsStr.split(STOP_DELIMITER);
+            for (String stop : stopsArr) {
+                String[] parts = stop.trim().split(STOP_PARTS_DELIMITER);
+                if (parts.length == 2) {
+                    try {
+                        String stopName = parts[0].trim();
+                        double distance = Double.parseDouble(parts[1].trim());
+                        stopsList.add(new RouteStop(stopName, distance));
+                    } catch (NumberFormatException e) {
+                        // Ignore malformed numeric values gracefully
                     }
                 }
             }
-
-            Document scheduleDoc = new Document("scheduleId", scheduleId)
-                    .append("busId", busId)
-                    .append("startLocation", startLocation)
-                    .append("endLocation", endLocation)
-                    .append("departureTime", departureTime)
-                    .append("arrivalTime", arrivalTime)
-                    .append("totalDistance", totalDistance)
-                    .append("routeStops", stopsList);
-
-            repository.saveOrUpdateSchedule(scheduleDoc);
-            response.sendRedirect("manageBus.jsp?tab=schedules");
-
-        } else if ("deleteSchedule".equals(action)) {
-            // 4. Delete Schedule from `bus_schedule` Collection
-            String scheduleId = request.getParameter("scheduleId");
-            repository.deleteSchedule(scheduleId);
-            response.sendRedirect("manageBus.jsp?tab=schedules");
-        } else {
-            response.sendRedirect("manageBus.jsp");
         }
+        return stopsList;
     }
 }
